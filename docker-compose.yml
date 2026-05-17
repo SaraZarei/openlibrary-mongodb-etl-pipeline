@@ -1,0 +1,51 @@
+---
+# docker-compose.yml
+# ──────────────────
+# Spins up a local MongoDB 7 instance for development.
+#
+# Usage:
+#   docker compose up -d          # start MongoDB in background
+#   docker compose down           # stop
+#   docker compose down -v        # stop + wipe data volume
+#
+# MongoDB is available at: mongodb://localhost:27017
+# Mongo Express UI (optional):  http://localhost:8081
+
+version: "3.9"
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: openlibrary_mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: ${DB_NAME:-digital_publishing}
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Mongo Express (optional web UI) ──────────────────────────
+  mongo-express:
+    image: mongo-express:latest
+    container_name: openlibrary_mongoexpress
+    restart: unless-stopped
+    profiles: ["ui"]          # start with: docker compose --profile ui up -d
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_SERVER:   mongodb
+      ME_CONFIG_BASICAUTH_USERNAME: ${ME_USER:-admin}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${ME_PASS:-admin}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+
+volumes:
+  mongo_data:
+    name: openlibrary_mongo_data

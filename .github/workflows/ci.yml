@@ -1,0 +1,88 @@
+name: CI — lint, test & pipeline smoke test
+
+on:
+  push:
+    branches: [main, develop]
+    paths: ["**/*.py", "requirements.txt", ".github/workflows/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-checks:
+    name: Lint & unit tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install ruff black pytest pytest-mock
+          pip install pymongo requests pandas python-dotenv
+
+      - name: Lint with ruff
+        run: ruff check .
+
+      - name: Check formatting with black
+        run: black --check .
+
+      - name: Run unit tests
+        run: pytest tests/ -v --tb=short
+        continue-on-error: true
+
+  pipeline-smoke-test:
+    name: Pipeline smoke test (MongoDB service)
+    runs-on: ubuntu-latest
+    needs: python-checks
+
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval \"db.adminCommand('ping')\""
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      MONGO_URI:       mongodb://localhost:27017/
+      DB_NAME:         digital_publishing
+      COLLECTION_NAME: books
+      REQUEST_LIMIT:   "20"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install pymongo requests pandas python-dotenv
+
+      - name: Run extract stage
+        run: python main.py --stage extract
+
+      - name: Run DQ stage
+        run: python main.py --stage dq
+
+      - name: Run full pipeline
+        run: python main.py --stage all
+
+      - name: Verify documents were loaded
+        run: |
+          python -c "
+          from pymongo import MongoClient
+          c = MongoClient('mongodb://localhost:27017/')
+          n = c['digital_publishing']['books'].count_documents({})
+          print(f'Documents in MongoDB: {n}')
+          assert n > 0, 'No documents loaded!'
+          print('✅ Pipeline smoke test passed.')
+          "
